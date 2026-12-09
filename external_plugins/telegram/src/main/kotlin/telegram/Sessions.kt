@@ -335,7 +335,6 @@ object Sessions {
         remove(s.name)
     }
 
-    fun interrupt(s: NamedSession) = tmux("send-keys", "-t", s.tmux, "Escape")
 
     // ── Close: summary in Main, topic deleted ────────────────────────────────
 
