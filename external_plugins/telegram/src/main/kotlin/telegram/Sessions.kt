@@ -156,12 +156,8 @@ object Sessions {
     private val launchCmd get() = Config.env("TELEGRAM_SESSION_LAUNCH_CMD")
         ?: "claude --dangerously-load-development-channels plugin:telegram@centralhardware-plugins"
 
-    /** Startup prompts (dev channels, then trust) — the watchdog's default answers. */
-    private val promptKeys get() = (Config.env("TELEGRAM_SESSION_PROMPT_KEYS") ?: "Down Enter;Enter")
-        .split(';').map { it.trim().split(Regex("\\s+")).filter(String::isNotEmpty) }.filter { it.isNotEmpty() }
-
-    /** How long a side session's server holds its spool after the MCP handshake: the prompts are answered 8 s apart. */
-    val startupGraceMs get() = (promptKeys.size + 1) * 8000L
+    /** How long startup may take: the prompts are answered, and a side session's server holds its spool, at most this long. */
+    const val startupGraceMs = 24_000L
 
     /** Creates the topic, registers it, starts claude. Returns the session or an error text. */
     suspend fun spawn(scope: CoroutineScope, name: String, chatId: String, parent: String? = null): Result<NamedSession> = runCatching {
@@ -269,16 +265,33 @@ object Sessions {
         if (p.waitFor() == 0) out else null
     } catch (e: Exception) { null }
 
-    /** A startup dialog (dev channels, trust) waiting for a choice. */
-    private fun isDialog(pane: String) = pane.contains("Enter to confirm")
+    /** Compared ignoring case: Claude Code 2.1.341 went from "Enter to confirm" to "enter to confirm". */
+    private fun isFooter(line: String) = line.contains("enter to confirm", ignoreCase = true)
 
-    /** The folder-trust dialog: "No, exit" is listed first, "Yes, I trust this folder" second. */
-    private fun isTrustDialog(pane: String) =
-        Regex("trust this folder|Yes, I trust|Do you trust", RegexOption.IGNORE_CASE).containsMatchIn(pane)
+    private val acceptOptions = listOf("I am using this for local development", "Yes, I trust")
+
+    private fun paneLines(pane: String) = pane.lines().map { it.trim() }.filter { it.isNotEmpty() }
+
+    /**
+     * Keys that accept the startup dialog on screen, or null when none is waiting.
+     * Same rules as the watchdog's dialog_keys: the footer must be the last line (a
+     * dismissed dialog stays above the shell prompt), the cursor is moved from where
+     * it is to the accepting option, and an unknown dialog gets its default.
+     */
+    internal fun dialogKeys(pane: String): List<String>? {
+        val lines = paneLines(pane)
+        if (lines.isEmpty() || !isFooter(lines.last())) return null
+        // Only the last dialog counts; one above it is already answered.
+        val dialog = lines.dropLast(1).takeLastWhile { !isFooter(it) }
+        val cursor = dialog.indexOfLast { it.startsWith("❯") }
+        val accept = dialog.indexOfLast { l -> acceptOptions.any { l.contains(it, ignoreCase = true) } }
+        if (cursor < 0 || accept < 0) return listOf("Enter")
+        return List(kotlin.math.abs(accept - cursor)) { if (accept > cursor) "Down" else "Up" } + "Enter"
+    }
 
     /** The input box is up and no dialog covers it: Claude Code can take a message. */
     fun isReady(pane: String): Boolean {
-        if (isDialog(pane)) return false
+        if (dialogKeys(pane) != null) return false
         // The prompt line sits between two full-width rules; a dialog's "❯ 1. Yes" cursor doesn't.
         val l = pane.lines().map { it.trimStart() }
         return l.indices.any { i ->
@@ -287,36 +300,24 @@ object Sessions {
     }
 
     /**
-     * Answers each startup dialog the moment it is on screen instead of after a
-     * fixed 8 s, falling back to the old blind timing if the pane can't be read.
+     * Answers each startup dialog once, when it is on screen. Never types at a screen it
+     * doesn't recognise: a blind "Down Enter" picks "Exit". A launch that gets stuck is
+     * left to [watchCheckIn], which restarts it and then reports the screen.
      */
     private suspend fun answerPrompts(target: String) {
         val deadline = System.currentTimeMillis() + startupGraceMs
-        var next = 0
         var lastAnswered: String? = null
-        var lastAction = System.currentTimeMillis()
-        fun answer() { tmux("send-keys", "-t", target, *promptKeys[next++].toTypedArray()); lastAction = System.currentTimeMillis() }
-        while (next < promptKeys.size && System.currentTimeMillis() < deadline) {
+        while (System.currentTimeMillis() < deadline) {
             val pane = paneText(target)
-            when {
-                pane != null && isReady(pane) -> return
-                // Answer by what the dialog is, not by its position: the trust prompt
-                // doesn't always come second, and a blind "Down Enter" picks "Exit" on either.
-                pane != null && isDialog(pane) && pane != lastAnswered -> {
-                    // Park the cursor on the accepting option whatever its start: it is
-                    // last in the trust dialog ("No, exit" / "Yes, I trust") and first in
-                    // the dev-channels one ("I am using this…" / "Exit").
-                    val keys = when {
-                        isTrustDialog(pane) -> listOf("Down", "Down", "Enter")
-                        pane.contains("I am using this for local development") -> listOf("Up", "Up", "Enter")
-                        else -> null
-                    }
-                    if (keys != null) { tmux("send-keys", "-t", target, *keys.toTypedArray()); lastAction = System.currentTimeMillis() }
-                    else answer()
+            if (pane != null) {
+                if (isReady(pane)) return
+                val keys = dialogKeys(pane)
+                if (keys == null) lastAnswered = null
+                else if (pane != lastAnswered) {
+                    log("startup dialog in $target: sending ${keys.joinToString(" ")}")
+                    tmux("send-keys", "-t", target, *keys.toTypedArray())
                     lastAnswered = pane
                 }
-                // Unrecognised screen: keep the old blind 8 s cadence as the floor.
-                System.currentTimeMillis() - lastAction >= 8000 -> answer()
             }
             delay(300)
         }
