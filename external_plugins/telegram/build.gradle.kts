@@ -3,10 +3,16 @@ plugins {
     kotlin("plugin.serialization") version "2.4.21"
 }
 
-repositories { mavenCentral() }
+repositories {
+    mavenCentral()
+    exclusiveContent {
+        forRepository { maven("https://nexus.inmo.dev/repository/maven-releases") }
+        filter { includeGroup("dev.inmo") }
+    }
+}
 
 dependencies {
-    implementation("dev.inmo:tgbotapi:37.1.0")
+    implementation("dev.inmo:tgbotapi:38.0.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
     implementation("io.ktor:ktor-server-cio:3.6.0")
