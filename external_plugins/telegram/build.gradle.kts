@@ -3,7 +3,13 @@ plugins {
     kotlin("plugin.serialization") version "2.4.21"
 }
 
-repositories { mavenCentral() }
+repositories {
+    mavenCentral()
+    exclusiveContent {
+        forRepository { maven("https://nexus.inmo.dev/repository/maven-releases") }
+        filter { includeGroup("dev.inmo") }
+    }
+}
 
 dependencies {
     implementation("dev.inmo:tgbotapi:38.0.0")
