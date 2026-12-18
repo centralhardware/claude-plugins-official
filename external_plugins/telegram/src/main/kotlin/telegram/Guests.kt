@@ -93,7 +93,7 @@ object Guests {
 
 // ── Typing keep-alive ────────────────────────────────────────────────────────
 // Telegram's chat action expires after ~5s; re-send every 4s until the Stop
-// hook marks the turn done (telegram-turn-done), /cancel, or a 30-minute cap.
+// hook marks the turn done (telegram-turn-done) or a 30-minute cap.
 class Typing(private val scope: CoroutineScope) {
     private class Entry(val job: Job, @Volatile var until: Long, @Volatile var startedAt: Long)
     private val entries = ConcurrentHashMap<String, Entry>()

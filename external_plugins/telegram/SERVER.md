@@ -45,11 +45,10 @@ when it is missing or older than the sources, then execs `java -jar`.
 - **Formats** — `format: html | markdown | markdownv2`; a markup rejection is
   re-sent as plain text.
 - **Typing** — refreshed every 4 s for the whole turn (mid-turn replies don't
-  stop it) until the Stop hook writes `$CLAUDE_CONFIG_DIR/telegram-turn-done`,
-  `/cancel`, or a 30-minute cap.
+  stop it) until the Stop hook writes `$CLAUDE_CONFIG_DIR/telegram-turn-done`
+  or a 30-minute cap.
 - **Commands** — the menu lists only `$CLAUDE_CONFIG_DIR/telegram-commands.json`;
-  `/start`, `/help`, `/status` still answer if typed. `/cancel` presses Escape
-  in tmux session `$CLAUDE_TMUX_SESSION` (default `claude`).
+  `/start`, `/help`, `/status` still answer if typed.
 - **Permission relay** — `permission_request` goes to every allowlisted DM with
   See more / Allow / Deny buttons; `yes abcde` / `no abcde` replies work too.
 - **Rich messages** — `reply.rich` blocks are decoded into ktgbotapi's

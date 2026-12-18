@@ -241,11 +241,10 @@ class Inbound(
         val cmd = token.substringBefore('@').lowercase()
         val target = token.substringAfter('@', "")
         if (target.isNotEmpty() && !target.equals(Tg.username, ignoreCase = true)) return false
-        if (cmd !in setOf("start", "help", "status", "cancel")) return false
+        if (cmd !in setOf("start", "help", "status")) return false
         val gated = dmCommandGate(msg) ?: return true
         val chatId = msg.chatIdStr
         val threadId = msg.topicThreadId
-        val side = Sessions.byThread(chatId, threadId)
         suspend fun say(s: String) = try { Tg.bot.sendMessage(chatIdOf(chatId), s, threadId = threadOf(threadId)) } catch (e: Exception) { log("command reply failed: ${e.describe()}") }
         val arg = text.substringAfter(' ', "").trim()
         when (cmd) {
@@ -260,8 +259,7 @@ class Inbound(
                 "Messages you send here route to a paired Claude Code session. " +
                     "Text and photos are forwarded; replies and reactions come back.\n\n" +
                     "/start — pairing instructions\n" +
-                    "/status — check your pairing state\n" +
-                    "/cancel — interrupt the running turn (in a session topic: that session's)\n\n" +
+                    "/status — check your pairing state\n\n" +
                     "Side sessions are started and closed by the main session.",
             )
             "status" -> {
@@ -273,24 +271,6 @@ class Inbound(
                     val code = access.pending.entries.firstOrNull { it.value.senderId == senderId }?.key
                     say(if (code != null) "Pending pairing — run in Claude Code:\n\n/telegram:access pair $code" else "Not paired. Send me a message to get a pairing code.")
                 }
-            }
-            "cancel" -> if (side != null) {
-                typing.stop(chatId)
-                say(if (Sessions.interrupt(side)) "🛑 Interrupted \"${side.name}\"." else "Couldn't reach tmux session \"${side.tmux}\".")
-            } else {
-                // Interrupt the running turn: Escape into the tmux pane, the same key
-                // a person at the keyboard would press. A relayed message would only
-                // be seen after the turn it was meant to stop.
-                val ok = try {
-                    ProcessBuilder("tmux", "send-keys", "-t", Config.tmuxSession, "Escape")
-                        .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                        .start().waitFor() == 0
-                } catch (e: Exception) {
-                    log("/cancel tmux send-keys failed: $e")
-                    false
-                }
-                typing.stop(chatId)
-                say(if (ok) "🛑 Interrupted the running turn." else "Couldn't reach tmux session \"${Config.tmuxSession}\".")
             }
         }
         return true
