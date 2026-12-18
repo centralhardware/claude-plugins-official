@@ -224,6 +224,8 @@ class Tools(private val typing: Typing, private val scope: kotlinx.coroutines.Co
                 "properties" to json(
                     "name" to json("type" to "string", "description" to "Worker name: 1–32 chars, a-z 0-9 - _ (e.g. research-api)."),
                     "task" to json("type" to "string", "description" to "The worker's full brief; it knows nothing else."),
+                    "model" to json("type" to "string", "description" to "Optional model for the new claude: an alias (opus, sonnet, haiku, fable) or a full model id. Omit for the default. Pick a lighter one for simple work, a stronger one for hard work."),
+                    "effort" to json("type" to "string", "enum" to Sessions.EFFORTS, "description" to "Optional reasoning effort (claude --effort). Omit for the default."),
                 ),
                 "required" to listOf("name", "task"),
             ),
@@ -262,6 +264,8 @@ class Tools(private val typing: Typing, private val scope: kotlinx.coroutines.Co
                     "message_id" to json("type" to "string", "description" to "message_id of the inbound Main message. Pass it: the original is forwarded natively into the topic instead of being re-posted as text."),
                     "image_path" to json("type" to "string", "description" to "Optional: image_path from the inbound message, passed through."),
                     "attachment_file_id" to json("type" to "string", "description" to "Optional: attachment_file_id from the inbound message, passed through."),
+                    "model" to json("type" to "string", "description" to "Optional model for the new claude: an alias (opus, sonnet, haiku, fable) or a full model id. Omit for the default. Pick a lighter one for simple work, a stronger one for hard work."),
+                    "effort" to json("type" to "string", "enum" to Sessions.EFFORTS, "description" to "Optional reasoning effort (claude --effort). Omit for the default."),
                 ),
                 "required" to listOf("chat_id", "name", "message"),
             ),
@@ -328,7 +332,7 @@ class Tools(private val typing: Typing, private val scope: kotlinx.coroutines.Co
         if (Sessions.workersOf(me).size >= Sessions.MAX_WORKERS) return text("already ${Sessions.MAX_WORKERS} workers; wait for one to finish", error = true)
         val chatId = self?.chatId ?: lastThread.keys.firstOrNull() ?: AccessStore.load().allowFrom.firstOrNull()
             ?: return text("no chat to open the worker's topic in", error = true)
-        val s = Sessions.spawn(scope, name, chatId, parent = me).getOrElse { return text("spawn_worker failed: ${it.message}", error = true) }
+        val s = Sessions.spawn(scope, name, chatId, parent = me, model = args.anyStr("model")?.ifBlank { null }, effort = args.anyStr("effort")?.ifBlank { null }?.lowercase()).getOrElse { return text("spawn_worker failed: ${it.message}", error = true) }
         val peers = Sessions.peersOf(name).joinToString()
         try {
             Tg.bot.sendMessage(chatIdOf(chatId), "🕸 Worker \"${s.name}\" of \"$me\". Brief:\n\n$task".take(MAX_CHUNK_LIMIT), threadId = threadOf(s.threadId))
@@ -445,7 +449,7 @@ class Tools(private val typing: Typing, private val scope: kotlinx.coroutines.Co
         val chatId = args.anyStr("chat_id") ?: throw IllegalArgumentException("chat_id required")
         val name = (args.anyStr("name") ?: throw IllegalArgumentException("name required")).lowercase()
         val message = args.anyStr("message") ?: throw IllegalArgumentException("message required")
-        val s = Sessions.spawn(scope, name, chatId).getOrElse { return text("spawn_session failed: ${it.message}", error = true) }
+        val s = Sessions.spawn(scope, name, chatId, model = args.anyStr("model")?.ifBlank { null }, effort = args.anyStr("effort")?.ifBlank { null }?.lowercase()).getOrElse { return text("spawn_session failed: ${it.message}", error = true) }
         Tg.bot.sendMessage(chatIdOf(chatId), "🤖 Session \"${s.name}\" started for this subject. Messages in this topic go to it.", threadId = threadOf(s.threadId))
         forwardOriginal(chatId, s, args)
         // Spooled now; the child drains it once its own server is up (startup grace covers the prompts).
