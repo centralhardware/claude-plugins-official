@@ -31,6 +31,9 @@ data class NamedSession(
     val name: String, val chatId: String, val threadId: Long, val tmux: String, val createdAt: Long,
     /** Session network: the coordinator that spawned this worker ("main" for Main), null for an ordinary topic session. */
     val parent: String? = null,
+    /** Launch options picked at spawn time (claude --model / --effort); null = the CLI default. Kept across restarts. */
+    val model: String? = null,
+    val effort: String? = null,
 )
 
 object Sessions {
@@ -40,6 +43,9 @@ object Sessions {
     private val lock = Any()
 
     val NAME_RE = Regex("""^[a-z0-9][a-z0-9_-]{0,31}$""")
+    /** An alias (opus, sonnet, haiku, fable) or a full model id, optionally with a [1m] suffix. */
+    val MODEL_RE = Regex("""^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}(\[[a-z0-9]+])?$""")
+    val EFFORTS = listOf("low", "medium", "high", "xhigh", "max")
 
     /** Set in a side session's server: the name it serves. */
     val selfName: String? = System.getenv("TELEGRAM_SESSION_NAME")?.trim()?.ifBlank { null }
@@ -160,13 +166,18 @@ object Sessions {
     const val startupGraceMs = 24_000L
 
     /** Creates the topic, registers it, starts claude. Returns the session or an error text. */
-    suspend fun spawn(scope: CoroutineScope, name: String, chatId: String, parent: String? = null): Result<NamedSession> = runCatching {
+    suspend fun spawn(
+        scope: CoroutineScope, name: String, chatId: String, parent: String? = null,
+        model: String? = null, effort: String? = null,
+    ): Result<NamedSession> = runCatching {
         require(NAME_RE.matches(name)) { "Name must be 1–32 chars: a-z, 0-9, - or _." }
+        require(model == null || MODEL_RE.matches(model)) { "Bad model \"$model\": use an alias (opus, sonnet, haiku, fable) or a full model id." }
+        require(effort == null || effort in EFFORTS) { "Bad effort \"$effort\": one of ${EFFORTS.joinToString()}." }
         require(name != MAIN) { "\"$MAIN\" is reserved." }
         byName(name)?.let { if (alive(it)) error("Session \"$name\" already exists.") else remove(name) }
         val title = if (parent != null) "🕸 $name ← $parent" else "🤖 $name"
         val topic = Tg.bot.createForumTopic(chatIdOf(chatId), title.take(128), dev.inmo.tgbotapi.types.ForumTopic.CYAN)
-        val s = NamedSession(name, chatId, topic.messageThreadId.long, "tg-$name", System.currentTimeMillis(), parent)
+        val s = NamedSession(name, chatId, topic.messageThreadId.long, "tg-$name", System.currentTimeMillis(), parent, model, effort)
         save(load().filter { it.name != name } + s)
         launch(scope, s)
         s
@@ -199,7 +210,11 @@ object Sessions {
         }.joinToString(" ") { sh(it) }
         val home = System.getProperty("user.home")
         // The shell outlives claude, so a crash leaves the pane readable instead of vanishing.
-        val cmd = "env $env $launchCmd; exec \$SHELL"
+        val opts = buildList {
+            s.model?.let { add("--model"); add(sh(it)) }
+            s.effort?.let { add("--effort"); add(sh(it)) }
+        }.joinToString(" ")
+        val cmd = "env $env $launchCmd $opts; exec \$SHELL"
         check(tmux("new-session", "-d", "-s", s.tmux, "-c", home, cmd)) { "tmux new-session failed." }
         scope.launch { answerPrompts(s.tmux) }
     }
