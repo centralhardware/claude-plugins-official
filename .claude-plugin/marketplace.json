@@ -1,7 +1,6 @@
 {
-  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
   "name": "centralhardware-plugins",
-  "description": "Personal fork of claude-plugins-official — carries local patches to the telegram plugin",
+  "description": "Telegram channel and side-session plugins for Claude Code, written in Kotlin",
   "owner": {
     "name": "centralhardware",
     "email": "alex@centralhardware.me"
