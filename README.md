@@ -45,6 +45,4 @@ claude plugin update sessions@centralhardware-plugins
 
 This repository started as a copy of `claude-plugins-official`, which explains
 its name. It has since been cut down to these plugins, rewritten in Kotlin.
-Licensed under Apache 2.0: see [`LICENSE`](LICENSE),
-[`external_plugins/telegram/LICENSE`](external_plugins/telegram/LICENSE) and
-[`external_plugins/sessions/LICENSE`](external_plugins/sessions/LICENSE).
+Licensed under the GNU AGPL v3.0: see [`LICENSE`](LICENSE).
