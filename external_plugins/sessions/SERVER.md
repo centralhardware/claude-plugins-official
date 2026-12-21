@@ -14,7 +14,7 @@ delivers it. This one has no channel of its own, so it needs no launch flag.
 | `Tools.kt` | the tools |
 | `Sessions.kt` | registry, session network, launch and startup dialogs, check-in, closing |
 | `Control.kt` | close requests handed to the main session's server |
-| `Bot.kt` | the five Bot API calls it makes (send-only, never `getUpdates`) |
+| `Bot.kt` | the few Bot API calls it makes (send-only, never `getUpdates`) |
 | `Config.kt`, `Json.kt`, `Mcp.kt` | environment and paths, JSON helpers, MCP over stdio |
 
 Tools in the main session: `spawn_session`, `list_sessions`, `forward_to_session`,
