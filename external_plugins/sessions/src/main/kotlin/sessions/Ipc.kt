@@ -7,6 +7,7 @@ import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
 import java.nio.ByteBuffer
 import java.nio.channels.Channels
+import java.nio.channels.ClosedByInterruptException
 import java.nio.channels.SelectionKey
 import java.nio.channels.Selector
 import java.nio.channels.ServerSocketChannel
@@ -44,7 +45,9 @@ object Ipc {
             server.bind(UnixDomainSocketAddress.of(socket.path))
             supervisorScope {
                 while (isActive) {
-                    val ch = runInterruptible { server.accept() }
+                    val ch = try { runInterruptible { server.accept() } }
+                        // Cancelling interrupts accept(), which NIO reports in its own way.
+                        catch (e: ClosedByInterruptException) { throw CancellationException("listener stopped", e) }
                     launch {
                         try {
                             ch.use {
