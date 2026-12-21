@@ -32,11 +32,7 @@ Install the plugin:
 
 **3. Give the server the token.**
 
-```
-/telegram:configure 123456789:AAHfiqksKZ8...
-```
-
-Writes `TELEGRAM_BOT_TOKEN=...` to `~/.claude/channels/telegram/.env`. You can also write that file by hand, or set the variable in your shell environment — shell takes precedence.
+Put `TELEGRAM_BOT_TOKEN=...` in `~/.claude/channels/telegram/.env` (`chmod 600` it), or set the variable in your shell environment — shell takes precedence.
 
 > To run multiple bots on one machine (different tokens, separate allowlists), point `TELEGRAM_STATE_DIR` at a different directory per instance.
 
@@ -48,27 +44,15 @@ The server won't connect without this — exit your session and start a new one:
 claude --channels plugin:telegram@centralhardware-plugins
 ```
 
-**5. Pair.**
+**5. Allow yourself.**
 
-With Claude Code running from the previous step, DM your bot on Telegram — it replies with a 6-character pairing code. If the bot doesn't respond, make sure your session is running with `--channels`. In your Claude Code session:
+Get your numeric user ID from [@userinfobot](https://t.me/userinfobot) and put it in `~/.claude/channels/telegram/access.json`:
 
+```json
+{ "dmPolicy": "allowlist", "allowFrom": ["123456789"] }
 ```
-/telegram:access pair <code>
-```
 
-Your next DM reaches the assistant.
-
-> Unlike Discord, there's no server invite step — Telegram bots accept DMs immediately. Pairing handles the user-ID lookup so you never touch numeric IDs.
-
-**6. Lock it down.**
-
-Pairing is for capturing IDs. Once you're in, switch to `allowlist` so strangers don't get pairing-code replies. Ask Claude to do it, or `/telegram:access policy allowlist` directly.
-
-## Access control
-
-Use `/telegram:access` to manage DM policies and groups; see [SERVER.md](./SERVER.md) for behaviour.
-
-Quick reference: IDs are **numeric user IDs** (get yours from [@userinfobot](https://t.me/userinfobot)). Default policy is `pairing`. `ackReaction` only accepts Telegram's fixed emoji whitelist.
+The file is re-read on every use, so your next DM reaches the assistant. See [SERVER.md](./SERVER.md) for groups and the other settings.
 
 ## Tools exposed to the assistant
 
