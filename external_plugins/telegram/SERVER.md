@@ -10,7 +10,9 @@ when it is missing or older than the sources, then execs `java -jar`.
 | `Main.kt` | entry point, model instructions, long polling, poller lock, shutdown and orphan watchdog |
 | `Mcp.kt` | newline-delimited JSON-RPC over stdio (initialize, tools, `claude/channel` notifications) |
 | `Inbound.kt` | typed update dispatch: access gate, commands, permission relay, batching, guest queries |
-| `Tools.kt` | `reply`, `react`, `download_attachment`, `edit_message`, `send_poll`, sessions, `schedule_message` / `list_scheduled` / `cancel_scheduled` |
+| `Tools.kt` | `reply`, `react`, `download_attachment`, `edit_message`, `send_poll`, `schedule_message` / `list_scheduled` / `cancel_scheduled`; the session tools only while the sessions plugin is off |
+| `Api.kt` | Telegram calls the sessions plugin asks for over the socket (create or delete a topic, send, forward) |
+| `Sessions.kt` | routing to side sessions and their spools; the old session management, unused while the sessions plugin is on |
 | `Scheduled.kt` | `scheduled.json` queue (file-locked, shared with side sessions) and the sender loop for `schedule_message` |
 | `Guests.kt` | guest-query state and answers; typing keep-alive |
 | `Access.kt` | `access.json`, `.env`, topics/commands config |
@@ -42,6 +44,14 @@ when it is missing or older than the sources, then execs `java -jar`.
   `$CLAUDE_CONFIG_DIR/telegram-topics.json` (`"<chat>:<thread>"`, `"<chat>:*"`,
   `"<chat>"` → `{name, instructions, ignore}`), re-read per message; `ignore`
   marks a send-only topic.
+- **Side sessions** — a topic listed in `sessions.json` belongs to another Claude
+  session: its messages go to the server inside that session (`TELEGRAM_SESSION_NAME`
+  set, no polling) over the Unix socket `sessions/<name>.sock`, or as files in
+  `sessions/<name>/` while it isn't up. Starting and
+  closing sessions is the [sessions plugin](../sessions/SERVER.md)'s job while
+  `enabledPlugins` has `sessions@centralhardware-plugins: true` (read at start);
+  taps on its close prompt are checked here and passed on through
+  `sessions/.control.sock`. With it off, this server offers the session tools itself.
 - **Formats** — `format: html | markdown | markdownv2`; a markup rejection is
   re-sent as plain text.
 - **Typing** — refreshed every 4 s for the whole turn (mid-turn replies don't

@@ -8,6 +8,9 @@ import dev.inmo.tgbotapi.extensions.api.send.sendMessage
 import dev.inmo.tgbotapi.extensions.api.send.setMessageReaction
 import dev.inmo.tgbotapi.types.reactions.Reaction
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.selects.onTimeout
+import kotlinx.coroutines.selects.select
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.*
@@ -22,10 +25,11 @@ import java.util.UUID
  *
  * Telegram allows one getUpdates consumer per token, so the main server keeps
  * polling for everyone. Inbound for a bound topic is not sent to the main
- * session but written as {method, params} files into sessions/<name>/; the side
- * session's own server runs in child mode (TELEGRAM_SESSION_NAME set): it never
- * polls, drains that spool into its MCP connection, and sends replies straight to
- * Telegram, defaulting to its topic.
+ * session but handed as {method, params} to the side session's own server, over
+ * its socket sessions/<name>.sock or, while it isn't up, as files in
+ * sessions/<name>/. That server runs in child mode (TELEGRAM_SESSION_NAME set):
+ * it never polls, passes those messages into its MCP connection, and sends
+ * replies straight to Telegram, defaulting to its topic.
  */
 @Serializable
 data class NamedSession(
@@ -96,12 +100,20 @@ object Sessions {
         return (listOf(MAIN, root) + workersOf(root).map { it.name }).distinct().filter { it != id }
     }
 
-    /** Queue a notification for any network member, Main included. */
+    /** The socket a session's telegram server listens on. */
+    fun socketOf(id: String) = File(spoolRoot, "$id.sock")
+
+    /**
+     * Hands a notification to any network member, Main included: over its socket, or as a
+     * file in its spool when it isn't listening (still starting, restarting, or on an older version).
+     */
     fun enqueueTo(id: String, method: String, params: JsonObject) {
+        val message = buildJsonObject { put("method", method); put("params", params) }.toString()
+        if (Ipc.send(socketOf(id), message)) return
         val dir = File(spoolRoot, id).apply { mkdirs() }
         val base = "%020d-%d".format(System.nanoTime(), ProcessHandle.current().pid())
         val tmp = File(dir, "$base.tmp")
-        tmp.writeText(buildJsonObject { put("method", method); put("params", params) }.toString())
+        tmp.writeText(message)
         Files.move(tmp.toPath(), File(dir, "$base.json").toPath(), StandardCopyOption.ATOMIC_MOVE)
     }
 
@@ -125,21 +137,38 @@ object Sessions {
     /** Parent side: queue one MCP notification for the side session. */
     fun enqueue(s: NamedSession, method: String, params: JsonObject) = enqueueTo(s.name, method, params)
 
-    /** Child side: hand every queued notification to [handle], oldest first, forever. */
-    suspend fun drain(name: String, handle: suspend (String, JsonObject) -> Unit) {
-        val dir = File(spoolRoot, name).apply { mkdirs() }
-        while (currentCoroutineContext().isActive) {
-            val files = dir.listFiles { f -> f.name.endsWith(".json") }?.sortedBy { it.name }.orEmpty()
-            for (f in files) {
-                try {
-                    val o = Json.parseToJsonElement(f.readText()).jsonObject
-                    handle(o["method"]!!.jsonPrimitive.content, o["params"]!!.jsonObject)
-                } catch (e: Exception) {
-                    log("spool ${f.name} not delivered: ${e.describe()}")
-                }
+    /**
+     * Hands every notification for [name] to [handle], forever: what arrives on its socket (which also
+     * takes the sessions plugin's requests, see [Api]), and the files left in its spool. Files go first, since they were written before a message sent just now.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    suspend fun receive(name: String, handle: suspend (String, JsonObject) -> Unit): Unit = coroutineScope {
+        val inbox = Channel<String>(Channel.UNLIMITED)
+        suspend fun deliver(message: String) = try {
+            val o = Json.parseToJsonElement(message).jsonObject
+            handle(o["method"]!!.jsonPrimitive.content, o["params"]!!.jsonObject)
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { log("message for \"$name\" not delivered: ${e.describe()}") }
+        suspend fun deliverFiles() {
+            for (f in File(spoolRoot, name).listFiles { f -> f.name.endsWith(".json") }?.sortedBy { it.name }.orEmpty()) {
+                deliver(f.readText())
                 f.delete()
             }
-            delay(300)
+        }
+        deliverFiles()
+        // Without a socket every sender falls back to files, so a failure here only costs speed.
+        launch {
+            try { Ipc.listen(socketOf(name)) { message ->
+                val request = try { Json.parseToJsonElement(message).jsonObject } catch (_: Exception) { null }
+                if (request?.containsKey("api") == true) Api.handle(request).toString()
+                else { inbox.trySend(message); Ipc.TAKEN }
+            } }
+            catch (e: CancellationException) { throw e } catch (e: Exception) { log("no socket for \"$name\", using files: ${e.describe()}") }
+        }
+        while (isActive) {
+            // select, not withTimeout: a timeout can't lose a message that was just received.
+            val message = select<String?> { inbox.onReceive { it }; onTimeout(1000) { null } }
+            deliverFiles()
+            message?.let { deliver(it) }
         }
     }
 
@@ -346,15 +375,20 @@ object Sessions {
         save(load().filter { it.name != name })
         File(spoolRoot, name).deleteRecursively()
         aliveFile(name).delete()
+        socketOf(name).delete()
         summaryFile(name).delete()
     }
 
-    /** Kills the tmux session and forgets the binding. */
+    /** Forgets the binding, then kills the tmux session: a session closing itself runs inside it, so nothing after the kill would happen. */
     fun end(s: NamedSession) {
-        tmux("kill-session", "-t", "=${s.tmux}")
         remove(s.name)
+        tmux("kill-session", "-t", "=${s.tmux}")
     }
 
+    // ── Sessions plugin ──────────────────────────────────────────────────────
+
+    /** Hands a tap on a close prompt to the sessions plugin's server in Main. False means it isn't there, and the tap is ours. */
+    fun passToPlugin(request: JsonObject): Boolean = Ipc.send(File(spoolRoot, ".control.sock"), request.toString())
 
     // ── What it ran on ───────────────────────────────────────────────────────
 

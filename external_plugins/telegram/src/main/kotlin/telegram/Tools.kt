@@ -190,6 +190,8 @@ class Tools(private val typing: Typing, private val scope: kotlinx.coroutines.Co
                 "required" to listOf("id"),
             ),
         ))
+        // The sessions plugin brings its own copies of everything below; these stay as the way back until it has settled in.
+        if (Config.sessionsPlugin) return@buildJsonArray
         // The side session's own exit: it proposes and the user confirms with a button, unless the user already asked to close.
         if (Sessions.isChild) add(json(
             "name" to "request_close",
@@ -486,8 +488,11 @@ class Tools(private val typing: Typing, private val scope: kotlinx.coroutines.Co
     private fun text(s: String, error: Boolean = false) =
         json("content" to listOf(json("type" to "text", "text" to s)), "isError" to if (error) true else null)
 
+    private val sessionTools = setOf("spawn_session", "list_sessions", "spawn_worker", "send_to_session", "forward_to_session", "request_close", "restart_session", "end_session")
+
     suspend fun call(name: String, args: JsonObject): JsonObject = try {
-        when (name) {
+        if (Config.sessionsPlugin && name in sessionTools) text("$name moved to the sessions plugin", error = true)
+        else when (name) {
             "reply" -> reply(args)
             "react" -> react(args)
             "download_attachment" -> text(downloadToInbox(args.anyStr("file_id") ?: throw IllegalArgumentException("file_id required")))
