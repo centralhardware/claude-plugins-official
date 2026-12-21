@@ -18,7 +18,7 @@ With **telegram** you can message a Claude Code session from Telegram. It provid
 Requires JDK 21+; each server is built on first launch.
 
 ```sh
-claude plugin marketplace add centralhardware/claude-plugins-official
+claude plugin marketplace add centralhardware/claude-telegram
 claude plugin install telegram@centralhardware-plugins
 claude plugin install sessions@centralhardware-plugins   # optional
 ```
@@ -42,6 +42,6 @@ claude plugin update sessions@centralhardware-plugins
 
 ## Origin and license
 
-This repository started as a copy of `claude-plugins-official`, which explains
-its name. It has since been cut down to these plugins, rewritten in Kotlin.
+This repository started as a copy of `claude-plugins-official`.
+It has since been cut down to these plugins, rewritten in Kotlin.
 Licensed under the GNU AGPL v3.0: see [`LICENSE`](LICENSE).
