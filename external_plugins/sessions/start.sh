@@ -10,4 +10,4 @@ fi
 # FORK, not the default POSIX_SPAWN: posix_spawn goes through lib/jspawnhelper, and
 # an apt upgrade of the JDK under the running JVM leaves a version mismatch that
 # fails every ProcessBuilder.start() (tmux) until the server restarts.
-exec java -Djdk.lang.Process.launchMechanism=FORK -XX:+UseSerialGC -Xss512k -Xmx96m -XX:TieredStopAtLevel=1 -jar "$JAR"
+exec java -Djdk.lang.Process.launchMechanism=FORK -XX:+UseSerialGC -Xss512k -XX:TieredStopAtLevel=1 -jar "$JAR"

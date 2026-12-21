@@ -15,9 +15,9 @@ import java.util.UUID
  * bound to one forum topic of the DM.
  *
  * This plugin never receives anything from Telegram. The telegram plugin reads
- * sessions.json to route a bound topic's messages into sessions/<name>/, and the
- * telegram server inside each session (TELEGRAM_SESSION_NAME set) hands that spool
- * to its Claude. Everything this plugin wants a session to see goes through the same spool.
+ * sessions.json to route a bound topic's messages to the telegram server inside that
+ * session (TELEGRAM_SESSION_NAME set), which passes them to its Claude. Everything this
+ * plugin wants a session to see takes the same way: its socket, or its spool of files.
  */
 @Serializable
 data class NamedSession(
@@ -92,12 +92,20 @@ object Sessions {
         return (listOf(MAIN, root) + workersOf(root).map { it.name }).distinct().filter { it != id }
     }
 
-    /** Queue a notification for any network member, Main included. */
+    /** The socket a session's telegram server listens on. */
+    fun socketOf(id: String) = File(spoolRoot, "$id.sock")
+
+    /**
+     * Hands a notification to any network member, Main included: over its socket, or as a
+     * file in its spool when it isn't listening (still starting, restarting, or on an older version).
+     */
     fun enqueueTo(id: String, method: String, params: JsonObject) {
+        val message = buildJsonObject { put("method", method); put("params", params) }.toString()
+        if (Ipc.send(socketOf(id), message)) return
         val dir = File(spoolRoot, id).apply { mkdirs() }
         val base = "%020d-%d".format(System.nanoTime(), ProcessHandle.current().pid())
         val tmp = File(dir, "$base.tmp")
-        tmp.writeText(buildJsonObject { put("method", method); put("params", params) }.toString())
+        tmp.writeText(message)
         Files.move(tmp.toPath(), File(dir, "$base.json").toPath(), StandardCopyOption.ATOMIC_MOVE)
     }
 
@@ -309,6 +317,7 @@ object Sessions {
         update { all -> all.filter { it.name != name } }
         File(spoolRoot, name).deleteRecursively()
         aliveFile(name).delete()
+        socketOf(name).delete()
         summaryFile(name).delete()
     }
 

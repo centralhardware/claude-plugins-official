@@ -1,18 +1,25 @@
 package sessions
 
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.future.await
-import kotlinx.serialization.json.*
-import java.net.URI
-import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
-import java.time.Duration
+import dev.inmo.kslog.common.KSLog
+import dev.inmo.kslog.common.LogLevel
+import dev.inmo.tgbotapi.bot.TelegramBot
+import dev.inmo.tgbotapi.bot.exceptions.BotException
+import dev.inmo.tgbotapi.bot.ktor.telegramBot
+import dev.inmo.tgbotapi.extensions.api.chat.forum.createForumTopic
+import dev.inmo.tgbotapi.extensions.api.chat.forum.deleteForumTopic
+import dev.inmo.tgbotapi.extensions.api.forwardMessage
+import dev.inmo.tgbotapi.extensions.api.send.sendMessage
+import dev.inmo.tgbotapi.types.ChatId
+import dev.inmo.tgbotapi.types.ForumTopic
+import dev.inmo.tgbotapi.types.MessageId
+import dev.inmo.tgbotapi.types.MessageThreadId
+import dev.inmo.tgbotapi.types.RawChatId
+import dev.inmo.tgbotapi.types.buttons.InlineKeyboardMarkup
+import dev.inmo.tgbotapi.types.message.HTMLParseMode
+import dev.inmo.tgbotapi.utils.DefaultKTgBotAPIKSLog
 
 /** Telegram's own reason when it gave one. */
-fun Throwable.describe(): String = message ?: toString()
-
-class BotError(val code: Int, description: String) : Exception(description)
+fun Throwable.describe(): String = (this as? BotException)?.response?.description ?: message ?: toString()
 
 /**
  * The few Bot API calls this plugin makes. Send-only: Telegram allows one
@@ -20,47 +27,34 @@ class BotError(val code: Int, description: String) : Exception(description)
  */
 object Bot {
     private const val MAX_TEXT = 4096
-    private const val TOPIC_COLOR = 0x6FB9F0
-    private val http: HttpClient by lazy { HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build() }
-    private val base get() = Config.env("TELEGRAM_API_URL")?.trimEnd('/') ?: "https://api.telegram.org"
 
-    private suspend fun call(method: String, params: JsonObject): JsonElement {
+    private val bot: TelegramBot by lazy {
         val token = Config.token ?: throw IllegalStateException("TELEGRAM_BOT_TOKEN is not set")
-        val request = HttpRequest.newBuilder(URI("$base/bot$token/$method"))
-            .timeout(Duration.ofSeconds(30))
-            .header("Content-Type", "application/json")
-            .POST(HttpRequest.BodyPublishers.ofString(params.toString()))
-            .build()
-        var attempt = 0
-        while (true) {
-            val body = http.sendAsync(request, HttpResponse.BodyHandlers.ofString()).await().body()
-            val answer = try { Json.parseToJsonElement(body).jsonObject } catch (_: Exception) { throw BotError(0, "$method: unreadable answer from Telegram") }
-            if (answer.bool("ok") == true) return answer["result"] ?: JsonNull
-            val code = answer.long("error_code")?.toInt() ?: 0
-            val wait = answer.o("parameters")?.long("retry_after")
-            if (code == 429 && wait != null && wait <= 30 && attempt++ < 2) { delay(wait * 1000); continue }
-            throw BotError(code, answer.str("description") ?: "$method failed ($code)")
+        // The library logs every failed request with a stack trace; the callers log what matters.
+        DefaultKTgBotAPIKSLog = KSLog { level, _, message, throwable ->
+            if (level >= LogLevel.ERROR && throwable !is BotException) log("ktgbotapi: $message${throwable?.let { " ($it)" } ?: ""}")
         }
+        val api = Config.env("TELEGRAM_API_URL")?.trimEnd('/')
+        if (api == null) telegramBot(token) else telegramBot(token, apiUrl = api)
     }
+
+    private fun chat(id: String) = ChatId(RawChatId(id.toLong()))
 
     /** Creates a forum topic and returns its thread id. */
     suspend fun createTopic(chatId: String, title: String): Long =
-        call("createForumTopic", json("chat_id" to chatId, "name" to title.take(128), "icon_color" to TOPIC_COLOR))
-            .jsonObject.long("message_thread_id") ?: throw BotError(0, "createForumTopic returned no thread id")
+        bot.createForumTopic(chat(chatId), title.take(128), ForumTopic.CYAN).messageThreadId.long
 
     suspend fun deleteTopic(chatId: String, threadId: Long) {
-        call("deleteForumTopic", json("chat_id" to chatId, "message_thread_id" to threadId))
+        bot.deleteForumTopic(chat(chatId), MessageThreadId(threadId))
     }
 
-    suspend fun send(chatId: String, text: String, threadId: Long?, html: Boolean = false, markup: JsonObject? = null) {
-        call("sendMessage", json(
-            "chat_id" to chatId, "text" to text.take(MAX_TEXT), "message_thread_id" to threadId,
-            "parse_mode" to if (html) "HTML" else null, "reply_markup" to markup,
-        ))
+    suspend fun send(chatId: String, text: String, threadId: Long?, html: Boolean = false, markup: InlineKeyboardMarkup? = null) {
+        bot.sendMessage(chat(chatId), text.take(MAX_TEXT), parseMode = if (html) HTMLParseMode else null,
+            threadId = threadId?.let { MessageThreadId(it) }, replyMarkup = markup)
     }
 
     /** Native forward inside one chat, into another topic. */
     suspend fun forward(chatId: String, messageId: Long, threadId: Long) {
-        call("forwardMessage", json("chat_id" to chatId, "from_chat_id" to chatId, "message_id" to messageId, "message_thread_id" to threadId))
+        bot.forwardMessage(chat(chatId), chat(chatId), MessageId(messageId), threadId = MessageThreadId(threadId))
     }
 }

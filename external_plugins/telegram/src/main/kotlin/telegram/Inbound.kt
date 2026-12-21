@@ -330,7 +330,7 @@ class Inbound(
         if (message != null) try { Tg.bot.editMessageReplyMarkup(message.chat.id, message.messageId, replyMarkup = null) } catch (_: Exception) {}
         if (s == null) return answer("This session is already gone.")
         answer(if (action == "drop") "🗑 Closing" else "↩️ Kept open")
-        // Off the polling loop: waiting for the plugin must not hold up other updates.
+        // Off the polling loop: closing takes several Telegram calls.
         scope.launch {
             if (Config.sessionsPlugin) {
                 if (Sessions.passToPlugin(json("data" to cq.data, "user" to cq.from.handle, "user_id" to cq.from.idStr))) return@launch

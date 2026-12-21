@@ -44,12 +44,13 @@ when it is missing or older than the sources, then execs `java -jar`.
   `"<chat>"` → `{name, instructions, ignore}`), re-read per message; `ignore`
   marks a send-only topic.
 - **Side sessions** — a topic listed in `sessions.json` belongs to another Claude
-  session: its messages go as files into `sessions/<name>/`, which the server
-  inside that session reads (`TELEGRAM_SESSION_NAME` set, no polling). Starting and
+  session: its messages go to the server inside that session (`TELEGRAM_SESSION_NAME`
+  set, no polling) over the Unix socket `sessions/<name>.sock`, or as files in
+  `sessions/<name>/` while it isn't up. Starting and
   closing sessions is the [sessions plugin](../sessions/SERVER.md)'s job while
   `enabledPlugins` has `sessions@centralhardware-plugins: true` (read at start);
   taps on its close prompt are checked here and passed on through
-  `sessions/.control/`. With it off, this server offers the session tools itself.
+  `sessions/.control.sock`. With it off, this server offers the session tools itself.
 - **Formats** — `format: html | markdown | markdownv2`; a markup rejection is
   re-sent as plain text.
 - **Typing** — refreshed every 4 s for the whole turn (mid-turn replies don't

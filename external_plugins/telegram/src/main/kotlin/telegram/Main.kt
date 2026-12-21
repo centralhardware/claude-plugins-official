@@ -251,21 +251,21 @@ fun main() {
         val miniApp = MiniApp(token)
         scope.launch { pollLoop(inbound, miniApp) }
         Scheduled.start(scope) { ownsPollerLock && !shuttingDown }
-        // Session network: workers and coordinators message Main through sessions/main/.
+        // Session network: workers and coordinators message Main through its socket or sessions/main/.
         scope.launch {
             mcp.initialized.await()
             while (!ownsPollerLock) delay(1000)  // only the polling Main takes them, or a standby would eat them
-            Sessions.drain(Sessions.MAIN) { method, params -> mcp.notify(method, params) }
+            Sessions.receive(Sessions.MAIN) { method, params -> mcp.notify(method, params) }
         }
     } else {
         // Side session (spawn_session): the main server polls and spools this topic's traffic here.
-        log("side session \"$side\" — not polling, reading the spool")
+        log("side session \"$side\" — not polling, Main passes messages on")
         Sessions.self()?.let { lastThread[it.chatId] = it.threadId }
         scope.launch {
             // Don't hand spooled messages over before Claude Code can take them: a
             // notification sent before the MCP handshake completes, or while the
             // startup prompts (dev channels, trust) are still on screen, is dropped
-            // silently — and drain() deletes the file. The first message typed into a
+            // silently — and receive() deletes the file. The first message typed into a
             // fresh topic always lands in that window.
             mcp.initialized.await()
             // Wait for the input box on our own pane; the old fixed grace is the ceiling.
@@ -278,9 +278,9 @@ fun main() {
             }
             if (tmuxName == null || System.currentTimeMillis() >= deadline)
                 delay((deadline - System.currentTimeMillis()).coerceAtLeast(0))
-            log("side session \"$side\" — ready, draining the spool")
+            log("side session \"$side\" — ready, taking messages")
             var greeted = false
-            Sessions.drain(side) { method, params ->
+            Sessions.receive(side) { method, params ->
                 if (method == "notifications/claude/channel") {
                     val meta = params["meta"]?.jsonObject
                     val chatId = meta?.get("chat_id")?.jsonPrimitive?.content

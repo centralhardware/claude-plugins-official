@@ -1,5 +1,7 @@
 package sessions
 
+import dev.inmo.tgbotapi.types.buttons.InlineKeyboardButtons.CallbackDataInlineKeyboardButton
+import dev.inmo.tgbotapi.types.buttons.InlineKeyboardMarkup
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -255,9 +257,9 @@ class Tools(private val scope: CoroutineScope) {
             return text("summary saved; this session is closing now")
         }
         val short = args.anyStr("short")?.trim()?.ifEmpty { null } ?: "this subject is done."
-        val markup = json("inline_keyboard" to listOf(listOf(
-            json("text" to "🗑 Close", "callback_data" to "${CLOSE_PREFIX}drop:${s.name}"),
-            json("text" to "↩️ Keep working", "callback_data" to "${CLOSE_PREFIX}keep:${s.name}"),
+        val markup = InlineKeyboardMarkup(listOf(listOf(
+            CallbackDataInlineKeyboardButton("🗑 Close", "${CLOSE_PREFIX}drop:${s.name}"),
+            CallbackDataInlineKeyboardButton("↩️ Keep working", "${CLOSE_PREFIX}keep:${s.name}"),
         )))
         Bot.send(s.chatId, "✅ Looks done: ${short.take(3500)}\n\nClose session \"${s.name}\"?", s.threadId, markup = markup)
         return text("asked the user to confirm closing; wait for their choice")
@@ -300,6 +302,6 @@ class Tools(private val scope: CoroutineScope) {
             else -> text("unknown tool: $name", error = true)
         }
     } catch (e: Exception) {
-        text("$name failed: ${e.message ?: e}", error = true)
+        text("$name failed: ${e.describe()}", error = true)
     }
 }
