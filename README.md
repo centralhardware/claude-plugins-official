@@ -37,7 +37,6 @@ claude plugin update sessions@centralhardware-plugins
 ## Documentation
 
 - [Setup and tools](external_plugins/telegram/README.md)
-- [Access control](external_plugins/telegram/ACCESS.md)
 - [Telegram server internals](external_plugins/telegram/SERVER.md)
 - [Sessions plugin](external_plugins/sessions/SERVER.md)
 

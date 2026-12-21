@@ -9,7 +9,7 @@ The MCP server logs into Telegram as a bot and provides tools to Claude to reply
 - JDK 21+ — the MCP server is a Kotlin/JVM app (ktgbotapi). `start.sh` builds `build/telegram-channel.jar` with the bundled Gradle wrapper on first launch (and again after a plugin update changes the sources), then runs it.
 
 ## Quick Setup
-> Default pairing flow for a single-user DM bot. See [ACCESS.md](./ACCESS.md) for groups and multi-user setups.
+> Default pairing flow for a single-user DM bot.
 
 **1. Create a bot with BotFather.**
 
@@ -66,7 +66,7 @@ Pairing is for capturing IDs. Once you're in, switch to `allowlist` so strangers
 
 ## Access control
 
-See **[ACCESS.md](./ACCESS.md)** for DM policies, groups, mention detection, delivery config, skill commands, and the `access.json` schema.
+Use `/telegram:access` to manage DM policies and groups; see [SERVER.md](./SERVER.md) for behaviour.
 
 Quick reference: IDs are **numeric user IDs** (get yours from [@userinfobot](https://t.me/userinfobot)). Default policy is `pairing`. `ackReaction` only accepts Telegram's fixed emoji whitelist.
 
