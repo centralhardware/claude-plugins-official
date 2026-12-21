@@ -1,7 +1,5 @@
 package sessions
 
-import dev.inmo.tgbotapi.types.buttons.InlineKeyboardButtons.CallbackDataInlineKeyboardButton
-import dev.inmo.tgbotapi.types.buttons.InlineKeyboardMarkup
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -12,7 +10,8 @@ const val CLOSE_PREFIX = "nsclose:"
 
 class Tools(private val scope: CoroutineScope) {
     fun list(): JsonArray = buildJsonArray {
-        // No token (a headless run): offer nothing rather than fail, since Claude Code caches an MCP failure for every session.
+        // No token means no telegram server either (a headless run): offer nothing rather than
+        // fail, since Claude Code caches an MCP failure for every session.
         if (Config.token.isNullOrBlank()) return@buildJsonArray
         // The side session's own exit: it proposes and the user confirms with a button, unless the user already asked to close.
         if (Sessions.isChild) add(json(
@@ -41,7 +40,7 @@ class Tools(private val scope: CoroutineScope) {
                 "parallel and each is big (separate repos or services, independent research questions, build-vs-review, several alternatives to compare). " +
                 "Don't split small or strictly sequential tasks, a single-file change, or anything you'd finish in a few turns — workers cost a full session each " +
                 "and coordination overhead. Use 2–4 workers typically; tell the user in one line that you split and how. You coordinate: split the task, give each worker a self-contained brief (goal, inputs, constraints, what to report back, " +
-                "which peers it may need), then wait. Workers message you and each other with send_to_session; each one's final report arrives as an " +
+                "which peers it may need), then wait. Workers message you and each other with SendMessage; each one's final report arrives as an " +
                 "event=\"worker_done\" turn when it closes. Up to ${Sessions.MAX_WORKERS} workers; workers can't spawn workers. Closing you closes them.",
             "inputSchema" to json(
                 "type" to "object",
@@ -54,23 +53,9 @@ class Tools(private val scope: CoroutineScope) {
                 "required" to listOf("name", "task"),
             ),
         ))
-        add(json(
-            "name" to "send_to_session",
-            "description" to "Session network: send a message to another member of your network — your coordinator, your workers, or sibling workers " +
-                "(\"${Sessions.MAIN}\" is the main session; Main and every session can always message each other). It arrives there as a turn with from_session set; a copy is shown in its topic. " +
-                "Reply to an inbound from_session message with this tool, not with reply. Keep messages self-contained.",
-            "inputSchema" to json(
-                "type" to "object",
-                "properties" to json(
-                    "to" to json("type" to "string", "description" to "Recipient session name (see list_sessions)."),
-                    "message" to json("type" to "string"),
-                ),
-                "required" to listOf("to", "message"),
-            ),
-        ))
         if (Sessions.isChild) add(json(
             "name" to "list_sessions",
-            "description" to "List your session network: coordinator, workers, siblings, and whether each is alive.",
+            "description" to "List your session network: coordinator, workers, siblings, and whether each is alive. Their names are the addresses for SendMessage.",
             "inputSchema" to json("type" to "object", "properties" to json()),
         ))
         // Side sessions are spawned by the main session only; a child can't nest them.
@@ -154,35 +139,16 @@ class Tools(private val scope: CoroutineScope) {
         val name = (args.anyStr("name") ?: throw IllegalArgumentException("name required")).lowercase()
         val task = args.anyStr("task")?.takeIf { it.isNotBlank() } ?: throw IllegalArgumentException("task required")
         if (Sessions.workersOf(me).size >= Sessions.MAX_WORKERS) return text("already ${Sessions.MAX_WORKERS} workers; wait for one to finish", error = true)
-        val chatId = self?.chatId ?: Config.allowedDms().firstOrNull()
-            ?: return text("no chat to open the worker's topic in", error = true)
-        val s = Sessions.spawn(scope, name, chatId, parent = me, model = args.anyStr("model")?.ifBlank { null }, effort = args.anyStr("effort")?.ifBlank { null }?.lowercase()).getOrElse { return text("spawn_worker failed: ${it.message}", error = true) }
-        val peers = Sessions.peersOf(name).joinToString()
+        val s = Sessions.spawn(scope, name, self?.chatId, parent = me, model = args.anyStr("model")?.ifBlank { null }, effort = args.anyStr("effort")?.ifBlank { null }?.lowercase()).getOrElse { return text("spawn_worker failed: ${it.message}", error = true) }
+        val peers = Sessions.peersOf(name).joinToString { Sessions.addressOf(it) }
         try {
-            Bot.send(chatId, "🕸 Worker \"${s.name}\" of \"$me\". Brief:\n\n$task", s.threadId)
+            Telegram.send(s.chatId, "🕸 Worker \"${s.name}\" of \"$me\". Brief:\n\n$task", s.threadId)
         } catch (e: Exception) { log("worker brief post failed: ${e.describe()}") }
         Sessions.deliverPeer(s.name, me, "You are worker \"${s.name}\" in a session network coordinated by \"$me\". Peers you can message with " +
-            "send_to_session: $peers. Work on the brief below; ask the coordinator or peers when blocked. When your part is done, call request_close " +
+            "SendMessage (ToolSearch \"select:SendMessage\" loads it): $peers. Work on the brief below; ask the coordinator or peers when blocked. When your part is done, call request_close " +
             "with your final report as the summary — it goes to \"$me\", not to the user.\n\nBrief:\n$task", "task")
         Sessions.watchCheckIn(scope, s)
         return text("worker ${s.name} started (topic thread ${s.threadId}); its brief is queued. Its report arrives as event=\"worker_done\".")
-    }
-
-    private suspend fun sendToSession(args: JsonObject): JsonObject {
-        val me = Sessions.selfId
-        val to = (args.anyStr("to") ?: throw IllegalArgumentException("to required")).lowercase()
-        val message = args.anyStr("message")?.takeIf { it.isNotBlank() } ?: throw IllegalArgumentException("message required")
-        val peers = Sessions.peersOf(me)
-        if (to !in peers) return text("\"$to\" isn't in your network; peers: ${peers.joinToString().ifEmpty { "none" }}", error = true)
-        val target = Sessions.byName(to)
-        if (target != null && !Sessions.alive(target)) return text("\"$to\" isn't running", error = true)
-        Sessions.deliverPeer(to, me, message, "peer_message")
-        val chatId = target?.chatId ?: Sessions.byName(me)?.chatId
-        if (chatId != null) try {
-            Bot.send(chatId, "📨 $me → $to:\n${message.take(1500)}${if (message.length > 1500) "…" else ""}",
-                target?.threadId ?: Sessions.mainThread(chatId))
-        } catch (e: Exception) { log("peer message mirror failed: ${e.describe()}") }
-        return text("delivered to $to")
     }
 
     private fun handOff(s: NamedSession, chatId: String, message: String, args: JsonObject) {
@@ -199,18 +165,18 @@ class Tools(private val scope: CoroutineScope) {
     private suspend fun forwardOriginal(chatId: String, s: NamedSession, args: JsonObject): Boolean {
         val id = args.anyStr("message_id")?.toLongOrNull() ?: return false
         return runCatching {
-            Bot.forward(chatId, id, s.threadId)
+            Telegram.forward(chatId, id, s.threadId)
         }.isSuccess
     }
 
     private suspend fun forwardToSession(args: JsonObject): JsonObject {
-        val chatId = chatOf(args)
+        val chatId = args.anyStr("chat_id") ?: throw IllegalArgumentException("chat_id required")
         val name = (args.anyStr("name") ?: throw IllegalArgumentException("name required")).lowercase()
         val message = args.anyStr("message") ?: throw IllegalArgumentException("message required")
         val s = Sessions.byName(name)?.takeIf { Sessions.alive(it) }
             ?: return text("no live side session \"$name\"; running: ${Sessions.load().filter { Sessions.alive(it) }.joinToString { it.name }.ifEmpty { "none" }}", error = true)
         if (!forwardOriginal(chatId, s, args))
-            Bot.send(chatId, "↪️ Moved from Main:\n$message", s.threadId)
+            Telegram.send(chatId, "↪️ Moved from Main:\n$message", s.threadId)
         handOff(s, chatId, message, args)
         return text("forwarded to session ${s.name}")
     }
@@ -242,7 +208,7 @@ class Tools(private val scope: CoroutineScope) {
         val name = args.anyStr("name")?.lowercase() ?: throw IllegalArgumentException("name required")
         val s = Sessions.byName(name) ?: return text("no side session \"$name\"", error = true)
         val fresh = Sessions.restart(scope, s).getOrElse { return text("restart_session failed: ${it.message}", error = true) }
-        try { Bot.send(s.chatId, "🔄 Session \"${s.name}\" restarted.", s.threadId) } catch (_: Exception) {}
+        try { Telegram.send(s.chatId, "🔄 Session \"${s.name}\" restarted.", s.threadId) } catch (_: Exception) {}
         Sessions.watchCheckIn(scope, fresh, retry = false)
         return text("restarted ${fresh.name}; the server watches its check-in and reports in Main only if it fails.")
     }
@@ -257,33 +223,23 @@ class Tools(private val scope: CoroutineScope) {
             return text("summary saved; this session is closing now")
         }
         val short = args.anyStr("short")?.trim()?.ifEmpty { null } ?: "this subject is done."
-        val markup = InlineKeyboardMarkup(listOf(listOf(
-            CallbackDataInlineKeyboardButton("🗑 Close", "${CLOSE_PREFIX}drop:${s.name}"),
-            CallbackDataInlineKeyboardButton("↩️ Keep working", "${CLOSE_PREFIX}keep:${s.name}"),
-        )))
-        Bot.send(s.chatId, "✅ Looks done: ${short.take(3500)}\n\nClose session \"${s.name}\"?", s.threadId, markup = markup)
+        val buttons = listOf(listOf(Button("🗑 Close", "${CLOSE_PREFIX}drop:${s.name}"), Button("↩️ Keep working", "${CLOSE_PREFIX}keep:${s.name}")))
+        Telegram.send(s.chatId, "✅ Looks done: ${short.take(3500)}\n\nClose session \"${s.name}\"?", s.threadId, buttons = buttons)
         return text("asked the user to confirm closing; wait for their choice")
     }
 
     private suspend fun spawnSession(args: JsonObject): JsonObject {
-        val chatId = chatOf(args)
+        val chatId = args.anyStr("chat_id") ?: throw IllegalArgumentException("chat_id required")
         val name = (args.anyStr("name") ?: throw IllegalArgumentException("name required")).lowercase()
         val message = args.anyStr("message") ?: throw IllegalArgumentException("message required")
         val s = Sessions.spawn(scope, name, chatId, model = args.anyStr("model")?.ifBlank { null }, effort = args.anyStr("effort")?.ifBlank { null }?.lowercase()).getOrElse { return text("spawn_session failed: ${it.message}", error = true) }
-        Bot.send(chatId, "🤖 Session \"${s.name}\" started for this subject. Messages in this topic go to it.", s.threadId)
+        Telegram.send(chatId, "🤖 Session \"${s.name}\" started for this subject. Messages in this topic go to it.", s.threadId)
         forwardOriginal(chatId, s, args)
         // Spooled now; the child drains it once its own server is up (startup grace covers the prompts).
         handOff(s, chatId, message, args)
         Sessions.watchCheckIn(scope, s)
         return text("started session ${s.name} in topic thread ${s.threadId}; the opening message is queued for it. " +
             "The server checks that it comes up (and restarts it once if not); nothing to schedule or wait for.")
-    }
-
-    /** Only chats the telegram plugin accepts messages from. */
-    private fun chatOf(args: JsonObject): String {
-        val chatId = args.anyStr("chat_id") ?: throw IllegalArgumentException("chat_id required")
-        if (!Config.isAllowedChat(chatId)) throw IllegalStateException("chat $chatId is not allowlisted — add via /telegram:access")
-        return chatId
     }
 
     private fun text(s: String, error: Boolean = false) =
@@ -294,7 +250,6 @@ class Tools(private val scope: CoroutineScope) {
             "spawn_session" -> spawnSession(args)
             "list_sessions" -> listSessions()
             "spawn_worker" -> spawnWorker(args)
-            "send_to_session" -> sendToSession(args)
             "forward_to_session" -> forwardToSession(args)
             "request_close" -> requestClose(args)
             "restart_session" -> restartSession(args)

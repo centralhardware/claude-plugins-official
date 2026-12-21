@@ -47,8 +47,11 @@ object Sessions {
     val selfName: String? = System.getenv("TELEGRAM_SESSION_NAME")?.trim()?.ifBlank { null }
     val isChild get() = selfName != null
 
-    /** Side session: the tmux session Main runs in, to find it among the ListAgents peers. */
-    val mainTmux: String get() = System.getenv("TELEGRAM_MAIN_TMUX")?.ifBlank { null } ?: "claude"
+    /** The tmux session Main runs in: Main has no fixed name, so that is how to find it in ListAgents. */
+    val mainTmux: String get() = System.getenv("TELEGRAM_MAIN_TMUX")?.ifBlank { null } ?: Config.tmuxSession
+
+    /** How to address [id] with SendMessage. */
+    fun addressOf(id: String) = if (id == MAIN) "the main session (the ListAgents row with tmux \"$mainTmux\")" else "\"$id\""
 
     fun load(): List<NamedSession> = synchronized(lock) {
         try { json.decodeFromString(ListSerializer(NamedSession.serializer()), file.readText()) } catch (_: Exception) { emptyList() }
@@ -84,9 +87,8 @@ object Sessions {
     /** The coordinator a session's network hangs off: its parent if it's a worker, else itself. */
     fun rootOf(id: String): String = byName(id)?.parent ?: id
 
-    /** Everyone [id] may message: its coordinator, its workers and its sibling workers. */
+    /** The sessions [id] works with: its coordinator, its workers and its sibling workers. */
     fun peersOf(id: String): List<String> {
-        // Main reaches every session and every session reaches Main; otherwise messages stay inside one network.
         if (id == MAIN) return load().map { it.name }
         val root = rootOf(id)
         return (listOf(MAIN, root) + workersOf(root).map { it.name }).distinct().filter { it != id }
@@ -109,7 +111,7 @@ object Sessions {
         Files.move(tmp.toPath(), File(dir, "$base.json").toPath(), StandardCopyOption.ATOMIC_MOVE)
     }
 
-    /** Peer message as a channel turn: meta.from_session names the sender, event says what kind. */
+    /** A worker's brief or report as a channel turn: meta.from_session names the sender, event says what kind. */
     fun deliverPeer(to: String, from: String, text: String, event: String) {
         val target = byName(to)
         val chatId = target?.chatId ?: byName(from)?.chatId ?: return
@@ -156,7 +158,7 @@ object Sessions {
 
     /** Creates the topic, registers it, starts claude. Returns the session or an error text. */
     suspend fun spawn(
-        scope: CoroutineScope, name: String, chatId: String, parent: String? = null,
+        scope: CoroutineScope, name: String, chatId: String?, parent: String? = null,
         model: String? = null, effort: String? = null,
     ): Result<NamedSession> = runCatching {
         require(NAME_RE.matches(name)) { "Name must be 1–32 chars: a-z, 0-9, - or _." }
@@ -165,7 +167,8 @@ object Sessions {
         require(name != MAIN) { "\"$MAIN\" is reserved." }
         byName(name)?.let { if (alive(it)) error("Session \"$name\" already exists.") else remove(name) }
         val title = if (parent != null) "🕸 $name ← $parent" else "🤖 $name"
-        val s = NamedSession(name, chatId, Bot.createTopic(chatId, title), "tg-$name", System.currentTimeMillis(), parent, model, effort)
+        val (chat, thread) = Telegram.createTopic(chatId, title)
+        val s = NamedSession(name, chat, thread, "tg-$name", System.currentTimeMillis(), parent, model, effort)
         launch(scope, s)
     }
 
@@ -191,7 +194,7 @@ object Sessions {
             add("TELEGRAM_SESSION_NAME=$name")
             add("CLAUDE_TMUX_SESSION=${s.tmux}")
             add("TELEGRAM_MAIN_TMUX=${Config.tmuxSession}")
-            Config.token?.let { add("TELEGRAM_BOT_TOKEN=$it") }
+            Config.token?.let { add("TELEGRAM_BOT_TOKEN=$it") } // for the telegram server in the new session
             for (key in listOf("CLAUDE_CONFIG_DIR", "TELEGRAM_STATE_DIR", "TELEGRAM_API_URL", "PATH"))
                 System.getenv(key)?.let { add("$key=$it") }
         }.joinToString(" ") { sh(it) }
@@ -199,6 +202,7 @@ object Sessions {
         // The shell outlives claude, so a crash leaves the pane readable instead of vanishing.
         val opts = buildList {
             add("--session-id"); add(sessionId)
+            add("--name"); add(name) // the address for Claude's own SendMessage
             s.model?.let { add("--model"); add(sh(it)) }
             s.effort?.let { add("--effort"); add(sh(it)) }
         }.joinToString(" ")
@@ -233,13 +237,13 @@ object Sessions {
             log("side session \"${s.name}\" didn't check in; pane:\n$pane")
             if (retry) {
                 restart(scope, cur).onSuccess { fresh ->
-                    try { Bot.send(s.chatId, "🔄 No sign of life after 3 min — restarted.", s.threadId) } catch (_: Exception) {}
+                    try { Telegram.send(s.chatId, "🔄 No sign of life after 3 min — restarted.", s.threadId) } catch (_: Exception) {}
                     watchCheckIn(scope, fresh, timeoutMs, retry = false)
                 }
             } else {
                 val esc = pane.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
                 try {
-                    Bot.send(s.chatId, "⚠️ Session \"${s.name}\" didn't start even after a restart. Last screen:\n<pre>$esc</pre>", mainThread(s.chatId), html = true)
+                    Telegram.send(s.chatId, "⚠️ Session \"${s.name}\" didn't start even after a restart. Last screen:\n<pre>$esc</pre>", mainThread(s.chatId), html = true)
                 } catch (e: Exception) { log("check-in failure post failed: ${e.describe()}") }
             }
         }
@@ -389,14 +393,14 @@ object Sessions {
         val thread = parent?.let { byName(it)?.threadId } ?: mainThread(s.chatId)
         val esc = { t: String -> t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
         try {
-            Bot.send(s.chatId, "📝 <b>Session \"${esc(s.name)}\"</b> (closed)\n$body", thread, html = true)
+            Telegram.send(s.chatId, "📝 <b>Session \"${esc(s.name)}\"</b> (closed)\n$body", thread, html = true)
         } catch (e: Exception) {
             // Model-written HTML can be malformed: fall back to the raw text.
             log("summary HTML rejected, sending plain: ${e.describe()}")
-            try { Bot.send(s.chatId, "📝 Session \"${s.name}\" (closed)\n$body", thread) }
+            try { Telegram.send(s.chatId, "📝 Session \"${s.name}\" (closed)\n$body", thread) }
             catch (e2: Exception) { log("summary post failed: ${e2.describe()}") }
         }
-        val deleted = try { Bot.deleteTopic(s.chatId, s.threadId); true }
+        val deleted = try { Telegram.deleteTopic(s.chatId, s.threadId); true }
             catch (e: Exception) { log("deleteForumTopic failed: ${e.describe()}"); false }
         summaryFile(s.name).delete()
         end(s)

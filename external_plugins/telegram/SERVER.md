@@ -11,6 +11,7 @@ when it is missing or older than the sources, then execs `java -jar`.
 | `Mcp.kt` | newline-delimited JSON-RPC over stdio (initialize, tools, `claude/channel` notifications) |
 | `Inbound.kt` | typed update dispatch: access gate, commands, permission relay, batching, guest queries |
 | `Tools.kt` | `reply`, `react`, `download_attachment`, `edit_message`, `send_poll`, `schedule_message` / `list_scheduled` / `cancel_scheduled`; the session tools only while the sessions plugin is off |
+| `Api.kt` | Telegram calls the sessions plugin asks for over the socket (create or delete a topic, send, forward) |
 | `Sessions.kt` | routing to side sessions and their spools; the old session management, unused while the sessions plugin is on |
 | `Scheduled.kt` | `scheduled.json` queue (file-locked, shared with side sessions) and the sender loop for `schedule_message` |
 | `Guests.kt` | guest-query state and answers; typing keep-alive |

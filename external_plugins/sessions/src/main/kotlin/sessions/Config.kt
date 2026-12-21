@@ -1,16 +1,14 @@
 package sessions
 
-import kotlinx.serialization.json.*
 import java.io.File
 
 /**
  * Same state dir and environment as the telegram plugin: sessions.json and the
- * spools live there, and access.json / telegram-topics.json are only read here.
+ * sockets live there. telegram-topics.json is only read here.
  */
 object Config {
     private val home = System.getProperty("user.home")
     val stateDir = File(System.getenv("TELEGRAM_STATE_DIR") ?: "$home/.claude/channels/telegram")
-    private val accessFile = File(stateDir, "access.json")
     private val pidFile = File(stateDir, "bot.pid")
     val topicsFile = File(File(System.getenv("CLAUDE_CONFIG_DIR") ?: "$home/.claude"), "telegram-topics.json")
     val tmuxSession = System.getenv("CLAUDE_TMUX_SESSION") ?: "claude"
@@ -27,12 +25,6 @@ object Config {
 
     val token: String? get() = env("TELEGRAM_BOT_TOKEN")
 
-    private fun access(): JsonObject? = try { Json.parseToJsonElement(accessFile.readText()).jsonObject } catch (_: Exception) { null }
-
-    fun allowedDms(): List<String> = (access()?.get("allowFrom") as? JsonArray)?.map { it.jsonPrimitive.content }.orEmpty()
-
-    fun isAllowedChat(chatId: String) = chatId in allowedDms() || (access()?.o("groups")?.containsKey(chatId) == true)
-
     /** True when the telegram server that polls the bot was started by the same Claude as this server, i.e. this is Main. */
     fun besidePoller(): Boolean = try {
         val poller = ProcessHandle.of(pidFile.readText().trim().toLong()).orElse(null)
@@ -41,9 +33,4 @@ object Config {
     } catch (_: Exception) { false }
 }
 
-private val TOKEN_RE = Regex("""bot\d+:[A-Za-z0-9_-]+""")
-
-/** Error messages can carry request URLs — never let the token reach a log. */
-fun log(msg: String) {
-    System.err.println("sessions: ${msg.replace(TOKEN_RE, "bot<token>")}")
-}
+fun log(msg: String) = System.err.println("sessions: $msg")

@@ -138,8 +138,8 @@ object Sessions {
     fun enqueue(s: NamedSession, method: String, params: JsonObject) = enqueueTo(s.name, method, params)
 
     /**
-     * Hands every notification for [name] to [handle], forever: what arrives on its socket, and the
-     * files left in its spool. Files go first, since they were written before a message sent just now.
+     * Hands every notification for [name] to [handle], forever: what arrives on its socket (which also
+     * takes the sessions plugin's requests, see [Api]), and the files left in its spool. Files go first, since they were written before a message sent just now.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     suspend fun receive(name: String, handle: suspend (String, JsonObject) -> Unit): Unit = coroutineScope {
@@ -157,7 +157,11 @@ object Sessions {
         deliverFiles()
         // Without a socket every sender falls back to files, so a failure here only costs speed.
         launch {
-            try { Ipc.listen(socketOf(name)) { inbox.trySend(it) } }
+            try { Ipc.listen(socketOf(name)) { message ->
+                val request = try { Json.parseToJsonElement(message).jsonObject } catch (_: Exception) { null }
+                if (request?.containsKey("api") == true) Api.handle(request).toString()
+                else { inbox.trySend(message); Ipc.TAKEN }
+            } }
             catch (e: CancellationException) { throw e } catch (e: Exception) { log("no socket for \"$name\", using files: ${e.describe()}") }
         }
         while (isActive) {

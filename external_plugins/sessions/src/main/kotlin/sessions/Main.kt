@@ -7,7 +7,9 @@ import kotlin.system.exitProcess
 val INSTRUCTIONS = listOf(
     "Side sessions: separate Claude sessions, each in its own tmux and its own Telegram forum topic. The telegram plugin delivers the user's messages; these tools start, connect and close the sessions.",
     "",
-    "Some <channel> turns come from here rather than from the user. from_session names the sending session: answer it with send_to_session, not with reply. event=\"task\": you are a worker and this is your brief. event=\"peer_message\": another session wrote to you. event=\"worker_done\": the final report of a worker you started. event=\"close_requested\": the user asked to close this session, so call request_close with now=true. event=\"close_declined\": the user chose to keep this session open. moved_from=\"Main\": the user's own message, moved here from the Main topic.",
+    "To write to another session, use Claude's own SendMessage (load it with ToolSearch \"select:SendMessage\" if it isn't listed): a side session's name is its address. Main has no fixed name: it is the ListAgents row with tmux \"${Sessions.mainTmux}\". The user doesn't see these messages.",
+    "",
+    "Some <channel> turns come from here rather than from the user. event=\"task\": you are a worker and this is your brief, from the session in from_session. event=\"worker_done\": the final report of a worker you started. event=\"close_requested\": the user asked to close this session, so call request_close with now=true. event=\"close_declined\": the user chose to keep this session open. moved_from=\"Main\": the user's own message, moved here from the Main topic.",
 ).joinToString("\n")
 
 fun main() {

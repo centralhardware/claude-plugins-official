@@ -30,10 +30,12 @@ object Control {
     suspend fun serve(scope: CoroutineScope) {
         while (!Config.besidePoller()) delay(1000)
         Ipc.listen(socket) { request ->
+            // Answered at once: a close takes several Telegram calls, and a session closing itself is gone by the end of it.
             scope.launch {
                 try { handle(Json.parseToJsonElement(request).jsonObject) }
                 catch (e: Exception) { log("control request failed: ${e.describe()}") }
             }
+            Ipc.TAKEN
         }
     }
 
