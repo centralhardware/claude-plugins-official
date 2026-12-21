@@ -14,6 +14,7 @@ import kotlinx.serialization.json.*
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.util.UUID
 
 /**
  * Named side sessions, started by the main session (spawn_session): a separate `claude` in its own tmux session,
@@ -34,6 +35,8 @@ data class NamedSession(
     /** Launch options picked at spawn time (claude --model / --effort); null = the CLI default. Kept across restarts. */
     val model: String? = null,
     val effort: String? = null,
+    /** Claude Code session ids, one per launch: their transcripts say what the session really ran on. */
+    val sessionIds: List<String> = emptyList(),
 )
 
 object Sessions {
@@ -178,9 +181,7 @@ object Sessions {
         val title = if (parent != null) "🕸 $name ← $parent" else "🤖 $name"
         val topic = Tg.bot.createForumTopic(chatIdOf(chatId), title.take(128), dev.inmo.tgbotapi.types.ForumTopic.CYAN)
         val s = NamedSession(name, chatId, topic.messageThreadId.long, "tg-$name", System.currentTimeMillis(), parent, model, effort)
-        save(load().filter { it.name != name } + s)
         launch(scope, s)
-        s
     }
 
     /**
@@ -189,14 +190,15 @@ object Sessions {
      */
     fun restart(scope: CoroutineScope, s: NamedSession): Result<NamedSession> = runCatching {
         tmux("kill-session", "-t", "=${s.tmux}")
-        val fresh = s.copy(createdAt = System.currentTimeMillis())
-        save(load().filter { it.name != s.name } + fresh)
-        launch(scope, fresh, clearSpool = false)
-        fresh
+        launch(scope, s.copy(createdAt = System.currentTimeMillis()), clearSpool = false)
     }
 
-    private fun launch(scope: CoroutineScope, s: NamedSession, clearSpool: Boolean = true) {
+    /** Registers [session] under a new Claude Code session id and starts it. */
+    private fun launch(scope: CoroutineScope, session: NamedSession, clearSpool: Boolean = true): NamedSession {
+        val sessionId = UUID.randomUUID().toString()
+        val s = session.copy(sessionIds = session.sessionIds + sessionId)
         val name = s.name
+        save(load().filter { it.name != name } + s)
         if (clearSpool) File(spoolRoot, name).deleteRecursively()
 
         // tmux's -e isn't in every version; pass the env through the shell instead.
@@ -211,12 +213,14 @@ object Sessions {
         val home = System.getProperty("user.home")
         // The shell outlives claude, so a crash leaves the pane readable instead of vanishing.
         val opts = buildList {
+            add("--session-id"); add(sessionId)
             s.model?.let { add("--model"); add(sh(it)) }
             s.effort?.let { add("--effort"); add(sh(it)) }
         }.joinToString(" ")
         val cmd = "env $env $launchCmd $opts; exec \$SHELL"
         check(tmux("new-session", "-d", "-s", s.tmux, "-c", home, cmd)) { "tmux new-session failed." }
         scope.launch { answerPrompts(s.tmux) }
+        return s
     }
 
     // ── Liveness ─────────────────────────────────────────────────────────────
@@ -352,6 +356,30 @@ object Sessions {
     }
 
 
+    // ── What it ran on ───────────────────────────────────────────────────────
+
+    /**
+     * "model · effort" for every distinct pair in a transcript's lines, in order of first use. These are what
+     * the API calls really used, so defaults and mid-session /model or /effort switches show up too.
+     */
+    internal fun modelsUsed(lines: Sequence<String>): List<String> = lines.mapNotNull { line ->
+        val o = try { Json.parseToJsonElement(line) as? JsonObject } catch (_: Exception) { null } ?: return@mapNotNull null
+        fun JsonObject.str(key: String) = (this[key] as? JsonPrimitive)?.contentOrNull
+        if (o.str("type") != "assistant" || o.str("isSidechain") == "true") return@mapNotNull null
+        // "<synthetic>" marks messages Claude Code made up itself (API errors and the like).
+        val model = (o["message"] as? JsonObject)?.str("model")?.takeUnless { it.startsWith("<") } ?: return@mapNotNull null
+        model + (o.str("effort")?.let { " · $it effort" } ?: "")
+    }.distinct().toList()
+
+    private fun ranOn(s: NamedSession): String? = try {
+        val config = System.getenv("CLAUDE_CONFIG_DIR") ?: "${System.getProperty("user.home")}/.claude"
+        val projects = File(config, "projects").listFiles().orEmpty()
+        val transcripts = s.sessionIds.mapNotNull { id -> projects.map { File(it, "$id.jsonl") }.firstOrNull { it.isFile } }
+        transcripts.flatMap { f -> f.useLines { modelsUsed(it) } }.distinct().joinToString(" → ").ifEmpty { null }
+    } catch (e: Exception) {
+        log("transcript of \"${s.name}\" unreadable: ${e.describe()}"); null
+    }
+
     // ── Close: summary in Main, topic deleted ────────────────────────────────
 
     /** The summary the session wrote itself (request_close), kept until it is posted at close. */
@@ -373,8 +401,9 @@ object Sessions {
      * True if the topic was deleted.
      */
     suspend fun drop(scope: CoroutineScope, s: NamedSession): Boolean {
-        val body = try { summaryFile(s.name).readText().trim().ifEmpty { null } } catch (_: Exception) { null }
+        val summary = try { summaryFile(s.name).readText().trim().ifEmpty { null } } catch (_: Exception) { null }
             ?: "⚠️ no summary: the session closed without writing one"
+        val body = "🧠 ${ranOn(s) ?: "model and effort unknown"}\n\n$summary"
         // A coordinator takes its workers down with it (they're no use without it).
         for (w in workersOf(s.name)) { summaryFile(w.name).delete(); drop(scope, w) }
         // A worker reports to its coordinator, as a turn there and in its topic — not in Main.
@@ -384,12 +413,12 @@ object Sessions {
         val thread = threadOf(parent?.let { byName(it)?.threadId } ?: mainThread(s.chatId))
         val esc = { t: String -> t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
         try {
-            Tg.bot.sendMessage(chatIdOf(s.chatId), "📝 <b>Session \"${esc(s.name)}\"</b> (closed)\n\n$body".take(4096),
+            Tg.bot.sendMessage(chatIdOf(s.chatId), "📝 <b>Session \"${esc(s.name)}\"</b> (closed)\n$body".take(4096),
                 parseMode = HTMLParseMode, threadId = thread)
         } catch (e: Exception) {
             // Model-written HTML can be malformed: fall back to the raw text.
             log("summary HTML rejected, sending plain: ${e.describe()}")
-            try { Tg.bot.sendMessage(chatIdOf(s.chatId), "📝 Session \"${s.name}\" (closed)\n\n$body".take(4096), threadId = thread) }
+            try { Tg.bot.sendMessage(chatIdOf(s.chatId), "📝 Session \"${s.name}\" (closed)\n$body".take(4096), threadId = thread) }
             catch (e2: Exception) { log("summary post failed: ${e2.describe()}") }
         }
         val deleted = try { Tg.bot.deleteForumTopic(chatIdOf(s.chatId), MessageThreadId(s.threadId)); true }
