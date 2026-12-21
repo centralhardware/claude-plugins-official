@@ -329,10 +329,15 @@ class Inbound(
         // Single-use: drop the keyboard whatever happens next.
         if (message != null) try { Tg.bot.editMessageReplyMarkup(message.chat.id, message.messageId, replyMarkup = null) } catch (_: Exception) {}
         if (s == null) return answer("This session is already gone.")
-        when (action) {
-            "drop" -> { answer("🗑 Closing"); Sessions.drop(scope, s) }
-            else -> {
-                answer("↩️ Kept open")
+        answer(if (action == "drop") "🗑 Closing" else "↩️ Kept open")
+        // Off the polling loop: waiting for the plugin must not hold up other updates.
+        scope.launch {
+            if (Config.sessionsPlugin) {
+                if (Sessions.passToPlugin(json("data" to cq.data, "user" to cq.from.handle, "user_id" to cq.from.idStr))) return@launch
+                log("the sessions plugin didn't take the tap on \"$name\" — handling it here")
+            }
+            if (action == "drop") Sessions.drop(scope, s)
+            else {
                 emitEvent(s.chatId, s.threadId, "Keep open", cq.from, mapOf("event" to "close_declined"))
             }
         }

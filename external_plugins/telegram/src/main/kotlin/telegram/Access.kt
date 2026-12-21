@@ -35,7 +35,23 @@ object Config {
 
     val token: String? get() = env("TELEGRAM_BOT_TOKEN")
     val static: Boolean get() = env("TELEGRAM_ACCESS_MODE") == "static"
+
+    /**
+     * The sessions plugin is enabled, so it owns the session tools and this server only routes to sessions.
+     * Read once: both servers start with the same Claude and must agree for its whole run.
+     */
+    val sessionsPlugin: Boolean by lazy { sessionsPluginEnabled(configDir) }
 }
+
+const val SESSIONS_PLUGIN = "sessions@centralhardware-plugins"
+
+/** enabledPlugins in settings.json; settings.local.json wins, as in Claude Code. */
+internal fun sessionsPluginEnabled(configDir: File): Boolean =
+    listOf("settings.local.json", "settings.json").firstNotNullOfOrNull { name ->
+        try {
+            Json.parseToJsonElement(File(configDir, name).readText()).jsonObject.o("enabledPlugins")?.bool(SESSIONS_PLUGIN)
+        } catch (_: Exception) { null }
+    } ?: false
 
 fun setOwnerOnly(f: File) {
     try { Files.setPosixFilePermissions(f.toPath(), PosixFilePermissions.fromString("rw-------")) } catch (_: Exception) {}

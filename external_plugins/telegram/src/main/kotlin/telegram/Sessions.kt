@@ -349,12 +349,32 @@ object Sessions {
         summaryFile(name).delete()
     }
 
-    /** Kills the tmux session and forgets the binding. */
+    /** Forgets the binding, then kills the tmux session: a session closing itself runs inside it, so nothing after the kill would happen. */
     fun end(s: NamedSession) {
-        tmux("kill-session", "-t", "=${s.tmux}")
         remove(s.name)
+        tmux("kill-session", "-t", "=${s.tmux}")
     }
 
+    // ── Sessions plugin ──────────────────────────────────────────────────────
+
+    /**
+     * Hands a tap on a close prompt to the sessions plugin's main server, as a file in sessions/.control/.
+     * Taking the file claims it: false means nobody did within [timeoutMs], and the tap is ours again.
+     */
+    suspend fun passToPlugin(request: JsonObject, timeoutMs: Long = 10_000): Boolean {
+        val dir = File(spoolRoot, ".control").apply { mkdirs() }
+        val base = "%020d-%d".format(System.nanoTime(), ProcessHandle.current().pid())
+        val tmp = File(dir, "$base.tmp")
+        val f = File(dir, "$base.json")
+        tmp.writeText(request.toString())
+        Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            if (!f.exists()) return true
+            delay(300)
+        }
+        return !Files.deleteIfExists(f.toPath())
+    }
 
     // ── What it ran on ───────────────────────────────────────────────────────
 

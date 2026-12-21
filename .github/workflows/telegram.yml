@@ -1,4 +1,4 @@
-name: telegram plugin
+name: plugins
 on:
   pull_request:
   push:
@@ -6,9 +6,6 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: external_plugins/telegram
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -17,3 +14,6 @@ jobs:
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
       - run: ./gradlew --console=plain build fatJar
+        working-directory: external_plugins/telegram
+      - run: ./gradlew --console=plain build fatJar
+        working-directory: external_plugins/sessions

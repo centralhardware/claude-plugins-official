@@ -12,6 +12,12 @@
       "description": "Telegram messaging bridge with built-in access control. Manage pairing, allowlists, and policy via /telegram:access.",
       "category": "productivity",
       "source": "./external_plugins/telegram"
+    },
+    {
+      "name": "sessions",
+      "description": "Side sessions: separate Claude sessions, each in its own tmux and Telegram forum topic, that can split work and message each other. Needs the telegram plugin.",
+      "category": "productivity",
+      "source": "./external_plugins/sessions"
     }
   ]
 }

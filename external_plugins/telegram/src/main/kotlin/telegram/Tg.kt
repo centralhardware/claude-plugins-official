@@ -31,7 +31,9 @@ object Tg {
         DefaultKTgBotAPIKSLog = KSLog { level, _, message, throwable ->
             if (level >= LogLevel.ERROR && throwable !is BotException && throwable?.isTimeout() != true) log("ktgbotapi: $message${throwable?.let { " ($it)" } ?: ""}")
         }
-        bot = telegramBot(token)
+        // TELEGRAM_API_URL: a self-hosted Bot API server, or a fake one in tests.
+        val api = Config.env("TELEGRAM_API_URL")?.trimEnd('/')
+        bot = if (api == null) telegramBot(token) else telegramBot(token, apiUrl = api)
     }
 }
 
