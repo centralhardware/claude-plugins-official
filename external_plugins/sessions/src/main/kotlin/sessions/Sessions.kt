@@ -346,13 +346,35 @@ object Sessions {
         model + (o.str("effort")?.let { " · $it effort" } ?: "")
     }.distinct().toList()
 
+    private val configDir get() = System.getenv("CLAUDE_CONFIG_DIR") ?: "${System.getProperty("user.home")}/.claude"
+
+    private fun transcripts(s: NamedSession): List<File> {
+        val projects = File(configDir, "projects").listFiles().orEmpty()
+        return s.sessionIds.mapNotNull { id -> projects.map { File(it, "$id.jsonl") }.firstOrNull { it.isFile } }
+    }
+
     private fun ranOn(s: NamedSession): String? = try {
-        val config = System.getenv("CLAUDE_CONFIG_DIR") ?: "${System.getProperty("user.home")}/.claude"
-        val projects = File(config, "projects").listFiles().orEmpty()
-        val transcripts = s.sessionIds.mapNotNull { id -> projects.map { File(it, "$id.jsonl") }.firstOrNull { it.isFile } }
-        transcripts.flatMap { f -> f.useLines { modelsUsed(it) } }.distinct().joinToString(" → ").ifEmpty { null }
+        transcripts(s).flatMap { f -> f.useLines { modelsUsed(it) } }.distinct().joinToString(" → ").ifEmpty { null }
     } catch (e: Exception) {
         log("transcript of \"${s.name}\" unreadable: ${e.describe()}"); null
+    }
+
+    /**
+     * The user's optional `<config>/scripts/session-report` executable, started with the session's transcript paths
+     * once its report is out (to archive them, say). Under setsid so killing the session's tmux can't take it down;
+     * nobody waits for it.
+     */
+    private fun runReportHook(s: NamedSession) {
+        val hook = File(configDir, "scripts/session-report")
+        if (!hook.canExecute()) return
+        try {
+            ProcessBuilder(listOf("setsid", hook.path) + transcripts(s).map { it.path })
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                .start()
+        } catch (e: Exception) {
+            log("session-report hook failed to start: ${e.describe()}")
+        }
     }
 
     // ── Close: summary in Main, topic deleted ────────────────────────────────
@@ -400,6 +422,7 @@ object Sessions {
             try { Telegram.send(s.chatId, "📝 Session \"${s.name}\" (closed)\n$body", thread) }
             catch (e2: Exception) { log("summary post failed: ${e2.describe()}") }
         }
+        runReportHook(s)
         val deleted = try { Telegram.deleteTopic(s.chatId, s.threadId); true }
             catch (e: Exception) { log("deleteForumTopic failed: ${e.describe()}"); false }
         summaryFile(s.name).delete()

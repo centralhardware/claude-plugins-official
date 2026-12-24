@@ -48,3 +48,8 @@ and read when its server comes up, so a start or restart loses nothing. All in t
 Main's server does the closing, because a session can't finish the job from
 inside the tmux it is killing. If Main isn't listening on `.control.sock`, the
 sender does the work itself.
+
+## Report hook
+
+If `<config>/scripts/session-report` is executable, it is started (under `setsid`, not awaited) right after a closing
+session's report is posted, with the session's transcript paths as arguments.

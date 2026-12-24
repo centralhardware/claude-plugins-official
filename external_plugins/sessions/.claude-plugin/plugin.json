@@ -1,7 +1,7 @@
 {
   "name": "sessions",
   "description": "Side sessions for Claude Code — separate Claude sessions, each in its own tmux and Telegram forum topic, that can split work and message each other. Needs the telegram plugin.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "keywords": [
     "sessions",
     "tmux",
